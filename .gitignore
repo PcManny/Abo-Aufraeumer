@@ -1,0 +1,14 @@
+# Gebaute Dateien
+.build/
+build/
+Installation/
+*.app/
+*.zip
+*.dmg
+
+# macOS
+.DS_Store
+
+# Persönliche Projektnotizen – nicht veröffentlichen
+CLAUDE.md
+.claude/
