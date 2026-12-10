@@ -17,8 +17,43 @@ enum Classifier {
     /// (z. B. „10 % auf deine Bestellung“, „Gratis-Versand sichern“).
     static let promoWords = [
         "%", "gutschein", "rabatt", "gratis", "kostenlos", "kostensl", "sichern", "angebot", "sale", "deal",
-        "vorteil", "lohnt sich", "schenken", "uvp", "sonderkondition", "nur heute", "zinsen", "aktion", "jetzt schnell"
+        "vorteil", "lohnt sich", "schenken", "uvp", "sonderkondition", "nur heute", "zinsen", "aktion", "jetzt schnell",
+        "nur noch heute", "exklusiv", "gewinnspiel", "gift card", "geschenk", "x-mas", "black friday", "black week",
+        "cyber monday", "adventskalender", "neue designs", "neuheiten", "entdecke", "newsletter", "% off"
     ]
+
+    /// Kurze englische Werbewörter zählen nur als ganzes Wort („Win Gift Cards“ ja, „Windows“ nein).
+    private static let promoWholeWords: [NSRegularExpression] = ["win", "free"].compactMap {
+        try? NSRegularExpression(pattern: "(?<![\\p{L}\\p{N}])\($0)(?![\\p{L}\\p{N}])", options: [.caseInsensitive])
+    }
+
+    /// - Parameter streng: für Mails ohne Abmelde-Link. Dann zählt „Angebot“ allein nicht
+    ///   (oft ein echtes Angebot vom Handwerker), nur „Angebote“, „Kreditangebote“ usw.
+    static func looksPromo(_ subject: String, streng: Bool = false) -> Bool {
+        // „Transaktion“ und „Redaktion“ sind keine „Aktion“
+        var lower = subject.lowercased()
+            .replacingOccurrences(of: "transaktion", with: "")
+            .replacingOccurrences(of: "redaktion", with: "")
+        if streng {
+            lower = lower.replacingOccurrences(of: #"angebot(?!e)"#, with: "", options: .regularExpression)
+        }
+        if promoWords.contains(where: { lower.contains($0) }) { return true }
+        let range = NSRange(subject.startIndex..., in: subject)
+        return promoWholeWords.contains { $0.firstMatch(in: subject, range: range) != nil }
+    }
+
+    /// Typisch für gefälschte Absender: unsichtbare Zeichen oder kyrillische Buchstaben,
+    /// die wie lateinische aussehen (z. B. „Dоϲto⁠l‍і⁠b“ statt „Doctolib“).
+    static func looksFake(_ name: String) -> Bool {
+        let unsichtbar: Set<UInt32> = [0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x00AD]
+        var latein = false, fremd = false
+        for u in name.unicodeScalars {
+            if unsichtbar.contains(u.value) { return true }
+            if (0x41...0x5A).contains(u.value) || (0x61...0x7A).contains(u.value) { latein = true }
+            if (0x0370...0x03FF).contains(u.value) || (0x0400...0x04FF).contains(u.value) { fremd = true }
+        }
+        return latein && fremd
+    }
 
     /// Stichwörter zählen nur am Wortanfang: „Rechnung“, „Rechnungsnummer“ ja – „Stromrechnung“ nein.
     private static let keywordPatterns: [(String, NSRegularExpression)] = keepKeywords.compactMap { word in
@@ -55,10 +90,16 @@ enum Classifier {
             return value.trimmingCharacters(in: .whitespaces)
         }
         let subject = raw.subject.lowercased()
-        let looksPromo = promoWords.contains { subject.contains($0) }
-        let looksImportant = importantKeyword(in: subject) != nil && !looksPromo
+        let promo = looksPromo(raw.subject)
+        let keyword = importantKeyword(in: subject)
+        let looksImportant = keyword != nil && !promo
         let precedenceBulk = ["bulk", "list"].contains((headers["precedence"] ?? "").lowercased().trimmingCharacters(in: .whitespaces))
-        let isAd = (!urls.isEmpty || precedenceBulk) && !looksImportant
+        // Viele Werbe-Mails (und fast alle Spam-Mails) haben keinen Abmelde-Link im Kopf.
+        // Die erkennt die App am Betreff – aber nur, wenn darin nichts Wichtiges wie „Anfrage“ oder „Rechnung“ steht.
+        // Antworten („Re:“, „AW:“) sind meist echte Unterhaltungen.
+        let istAntwort = subject.range(of: #"^\s*(re|aw|wg|fw|fwd)\s*:"#, options: .regularExpression) != nil
+        let werbungAmBetreff = !istAntwort && keyword == nil && looksPromo(raw.subject, streng: true)
+        let isAd = !looksImportant && (!urls.isEmpty || precedenceBulk || werbungAmBetreff || looksFake(name))
         return MailItem(
             id: "\(raw.account)|\(raw.mailbox)|\(raw.mailID)",
             mailID: raw.mailID, account: raw.account, mailbox: raw.mailbox,
