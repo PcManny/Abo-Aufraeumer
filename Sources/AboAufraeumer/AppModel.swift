@@ -13,6 +13,86 @@ final class AppModel {
     }
 
     var subscriptions: [Subscription] = []
+    var gedaechtnis = Gedaechtnis.laden()
+    var autostart = Autostart.an
+    /// Wann vor diesem Einlesen zuletzt eingelesen wurde
+    var vorherigerScan: Date?
+
+    var trotzAbmeldungAnzahl: Int { subscriptions.filter(\.trotzAbmeldung).count }
+    var neueAnzahl: Int { subscriptions.reduce(0) { $0 + $1.neu } }
+
+    func autostartSetzen(_ ein: Bool) {
+        if let fehler = Autostart.setzen(ein) { errorMessage = fehler }
+        autostart = Autostart.an
+    }
+
+    /// Beim Start: Autostart einmalig einschalten und gleich den Eingang prüfen.
+    private var gestartet = false
+    func beimStart() async {
+        guard !gestartet else { return }
+        gestartet = true
+        if !UserDefaults.standard.bool(forKey: "AutostartAngeboten") {
+            UserDefaults.standard.set(true, forKey: "AutostartAngeboten")
+            if !Autostart.an { _ = Autostart.setzen(true) }
+            autostart = Autostart.an
+        }
+        guard MailZugriff.shared.stand == .erlaubt, phase == .idle else { return }
+        // Direkt nach dem Hochfahren Mail etwas Zeit lassen, die Postfächer abzurufen
+        if ProcessInfo.processInfo.systemUptime < 300 {
+            phase = .scanning(done: 0, total: 0)
+            try? await Task.sleep(for: .seconds(45))
+        }
+        await scan()
+        NSApp.activate()
+        NSApp.requestUserAttention(.informationalRequest)
+    }
+
+    /// Ergänzt die Liste um das, was sich die App gemerkt hat.
+    private func mitGedaechtnisAbgleichen() {
+        var geaendert = false
+        for i in subscriptions.indices {
+            let id = subscriptions[i].id
+            if let seit = vorherigerScan {
+                subscriptions[i].neu = subscriptions[i].items.filter { $0.date > seit }.count
+            }
+            guard var eintrag = gedaechtnis.absender[id] else { continue }
+            subscriptions[i].abgemeldetAm = eintrag.abgemeldetAm
+            if let am = eintrag.abgemeldetAm {
+                subscriptions[i].unsubscribed = true
+                let grenze = am.addingTimeInterval(Gedaechtnis.karenz)
+                if subscriptions[i].ads.contains(where: { $0.date > grenze }) {
+                    subscriptions[i].trotzAbmeldung = true
+                    if !eintrag.immerLoeschen { eintrag.immerLoeschen = true; geaendert = true }
+                }
+            }
+            subscriptions[i].immerLoeschen = eintrag.immerLoeschen
+            if eintrag.immerLoeschen, !subscriptions[i].ads.isEmpty {
+                subscriptions[i].action = .werbungLoeschen
+                subscriptions[i].selected = Set(subscriptions[i].ads.map(\.id))
+            }
+            gedaechtnis.absender[id] = eintrag
+        }
+        if geaendert { gedaechtnis.speichern() }
+        // Wichtiges nach oben: erst „kommt trotz Abmeldung“, dann Absender mit neuen Mails
+        subscriptions = subscriptions.enumerated().sorted { a, b in
+            let ra = a.element.trotzAbmeldung ? 0 : (a.element.neu > 0 ? 1 : 2)
+            let rb = b.element.trotzAbmeldung ? 0 : (b.element.neu > 0 ? 1 : 2)
+            return ra != rb ? ra < rb : a.offset < b.offset
+        }.map(\.element)
+    }
+
+    func immerLoeschenSetzen(_ id: String, _ ein: Bool) {
+        guard let i = subscriptions.firstIndex(where: { $0.id == id }) else { return }
+        subscriptions[i].immerLoeschen = ein
+        var eintrag = gedaechtnis.absender[id] ?? .init(name: subscriptions[i].name)
+        eintrag.immerLoeschen = ein
+        gedaechtnis.absender[id] = eintrag
+        gedaechtnis.speichern()
+        if ein, !subscriptions[i].ads.isEmpty {
+            subscriptions[i].action = .werbungLoeschen
+            subscriptions[i].selected = Set(subscriptions[i].ads.map(\.id))
+        }
+    }
     var phase: Phase = .idle
     var errorMessage: String?
     var selection: Subscription.ID? {
@@ -154,6 +234,10 @@ final class AppModel {
                 phase = .scanning(done: done, total: total)
             }
             subscriptions = Classifier.group(items)
+            vorherigerScan = gedaechtnis.letzterScan
+            mitGedaechtnisAbgleichen()
+            gedaechtnis.letzterScan = Date()
+            gedaechtnis.speichern()
             autoSelect(subscriptions.first?.id)
             phase = .ready
         } catch {
@@ -182,13 +266,27 @@ final class AppModel {
                 report.failed.append(.init(name: sub.name, detail: "Keine Abmeldeadresse in den Mails gefunden – bitte im Newsletter selbst abmelden.", url: nil))
                 continue
             }
+            var wie: [String] = []
             for target in targets {
                 let outcome = await Unsubscriber.perform(target)
                 switch outcome {
-                case .done(let text): report.done.append(.init(name: sub.name, detail: targets.count > 1 ? "\(text) · Liste \(target.listKey)" : text, url: nil))
-                case .confirm(let url): report.pending.append(.init(name: sub.name, detail: "Auf der Webseite die Abmeldung bestätigen", url: url))
+                case .done(let text):
+                    wie.append(text)
+                    report.done.append(.init(name: sub.name, detail: targets.count > 1 ? "\(text) · Liste \(target.listKey)" : text, url: nil))
+                case .confirm(let url):
+                    wie.append("Webseite geöffnet")
+                    report.pending.append(.init(name: sub.name, detail: "Auf der Webseite die Abmeldung bestätigen", url: url))
                 case .failed(let text): report.failed.append(.init(name: sub.name, detail: text, url: target.httpsURL))
                 }
+            }
+            if !wie.isEmpty {
+                // Merken, damit die App später erkennt, wenn trotzdem wieder Werbung kommt
+                var eintrag = gedaechtnis.absender[sub.id] ?? .init(name: sub.name)
+                eintrag.name = sub.name
+                eintrag.abgemeldetAm = Date()
+                eintrag.wie = wie.joined(separator: " · ")
+                gedaechtnis.absender[sub.id] = eintrag
+                gedaechtnis.speichern()
             }
         }
 
@@ -207,12 +305,17 @@ final class AppModel {
         let trashedIDs = report.trashError == nil ? Set(mails.map(\.id)) : []
         let unsubscribedIDs = Set(toUnsubscribe.map(\.id))
         for i in subscriptions.indices {
-            if unsubscribedIDs.contains(subscriptions[i].id) { subscriptions[i].unsubscribed = true }
+            if unsubscribedIDs.contains(subscriptions[i].id), let am = gedaechtnis.absender[subscriptions[i].id]?.abgemeldetAm {
+                subscriptions[i].unsubscribed = true
+                subscriptions[i].abgemeldetAm = am
+                subscriptions[i].trotzAbmeldung = false
+            }
             if subscriptions[i].action != .behalten {
                 subscriptions[i].items.removeAll { trashedIDs.contains($0.id) }
                 subscriptions[i].selected.subtract(trashedIDs)
             }
             subscriptions[i].action = .behalten
+            subscriptions[i].neu = subscriptions[i].items.filter { m in vorherigerScan.map { m.date > $0 } ?? false }.count
         }
         subscriptions.removeAll { $0.items.isEmpty }
         if let sel = selection, !subscriptions.contains(where: { $0.id == sel }) { autoSelect(subscriptions.first?.id) }

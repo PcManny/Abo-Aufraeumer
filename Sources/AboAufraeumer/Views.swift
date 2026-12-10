@@ -63,7 +63,10 @@ struct ContentView: View {
         .sheet(isPresented: $model.showReport) { ReportView() }
         .sheet(isPresented: $model.showBigConfirm) { BigConfirmView() }
         .sheet(isPresented: $zugriff.zeigen) { ZugriffeAnsicht() }
-        .onAppear { MailZugriff.shared.beimStart() }
+        .task {
+            MailZugriff.shared.beimStart()
+            await model.beimStart()
+        }
     }
 }
 
@@ -86,6 +89,7 @@ struct WelcomeView: View {
             .buttonStyle(.borderedProminent).controlSize(.large)
             Button("Zugriffe prüfen …") { MailZugriff.shared.zeigen = true }
                 .buttonStyle(.link).font(.footnote)
+            AutostartSchalter()
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -126,6 +130,7 @@ struct MainView: View {
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 Divider()
+                HeuteHinweis()
                 HStack(spacing: 8) {
                     // Setzt alle (bzw. alle Suchtreffer) auf einmal
                     let prefix = model.search.isEmpty ? "Alle" : "Treffer"
@@ -156,6 +161,7 @@ struct MainView: View {
         ActionBar()
         }
         .toolbar {
+            ToolbarItem(placement: .navigation) { AutostartSchalter() }
             ToolbarItemGroup {
                 Button {
                     Task { await model.scan() }
@@ -197,9 +203,16 @@ struct SubscriptionRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(sub.name).font(.headline).lineLimit(1)
-                    if sub.unsubscribed {
+                    if sub.trotzAbmeldung {
+                        Text("kommt trotz Abmeldung").font(.caption2.bold()).padding(.horizontal, 5).padding(.vertical, 1)
+                            .foregroundStyle(.white).background(.red.gradient, in: Capsule())
+                    } else if sub.unsubscribed {
                         Text("abgemeldet").font(.caption2.bold()).padding(.horizontal, 5).padding(.vertical, 1)
                             .background(.green.opacity(0.2), in: Capsule())
+                    }
+                    if sub.neu > 0 {
+                        Text("\(sub.neu) neu").font(.caption2.bold()).padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(.blue.opacity(0.2), in: Capsule())
                     }
                 }
                 HStack(spacing: 8) {
@@ -273,8 +286,13 @@ struct DetailView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(sub.name).font(.title2.bold())
                     Text(sub.domain).foregroundStyle(.secondary)
-                    if sub.unsubscribed {
-                        Label("Abmeldung ausgeführt", systemImage: "checkmark.circle.fill")
+                    if sub.trotzAbmeldung {
+                        Label("Abgemeldet am \(sub.abgemeldetAm.map { dateFormatter.string(from: $0) } ?? "?") – es kommt aber trotzdem weiter Werbung. Die Mails sind zum Löschen angehakt. Du kannst „Abmelden & löschen“ noch einmal versuchen.",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.callout).foregroundStyle(.red)
+                    } else if sub.unsubscribed {
+                        Label(sub.abgemeldetAm.map { "Abgemeldet am \(dateFormatter.string(from: $0))" } ?? "Abmeldung ausgeführt",
+                              systemImage: "checkmark.circle.fill")
                             .font(.callout).foregroundStyle(.green)
                     } else {
                         Label(sub.methodSummary, systemImage: sub.unsubscribeTargets.isEmpty ? "exclamationmark.triangle" : "envelope.badge.shield.half.filled")
@@ -286,6 +304,9 @@ struct DetailView: View {
                     }
                     .pickerStyle(.segmented)
                     .frame(maxWidth: 460)
+                    Toggle("Werbung von diesem Absender künftig immer zum Löschen vorschlagen",
+                           isOn: Binding(get: { sub.immerLoeschen }, set: { model.immerLoeschenSetzen(sub.id, $0) }))
+                        .font(.callout)
                     Text(actionHint).font(.callout).foregroundStyle(.secondary)
                     HStack(spacing: 8) {
                         Text("Häkchen:").font(.callout).foregroundStyle(.secondary)
@@ -516,5 +537,53 @@ struct BigConfirmView: View {
         }
         .padding(22)
         .frame(width: 560, height: 600)
+    }
+}
+
+
+/// Schalter „Beim Hochfahren starten“ (Anmeldeobjekt von macOS)
+struct AutostartSchalter: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        Toggle("Beim Hochfahren starten", isOn: Binding(get: { model.autostart }, set: { model.autostartSetzen($0) }))
+            .toggleStyle(.checkbox)
+            .font(.callout)
+            .help("Die App startet beim Anmelden am Mac von selbst und prüft gleich den Eingang.")
+    }
+}
+
+/// Hinweis über der Liste: was seit dem letzten Mal dazugekommen ist
+struct HeuteHinweis: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        let trotz = model.trotzAbmeldungAnzahl, neu = model.neueAnzahl
+        if trotz > 0 || model.vorherigerScan != nil {
+            VStack(alignment: .leading, spacing: 4) {
+                if trotz > 0 {
+                    Label("\(trotz) \(trotz == 1 ? "Absender schickt" : "Absender schicken") trotz Abmeldung weiter Werbung – steht oben, rot markiert, zum Löschen vorgeschlagen.",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                }
+                if let seit = model.vorherigerScan {
+                    Label(neu == 0 ? "Seit dem letzten Mal (\(seitText(seit))) keine neuen Newsletter."
+                                   : "\(neu) neue \(neu == 1 ? "Mail" : "Mails") seit dem letzten Mal (\(seitText(seit))) – steht oben, „neu“ markiert.",
+                          systemImage: "sparkles")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .font(.caption)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(trotz > 0 ? Color.red.opacity(0.08) : Color.clear)
+            Divider()
+        }
+    }
+
+    func seitText(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "de_DE")
+        f.dateStyle = Calendar.current.isDateInToday(d) ? .none : .short
+        f.timeStyle = .short
+        return f.string(from: d)
     }
 }

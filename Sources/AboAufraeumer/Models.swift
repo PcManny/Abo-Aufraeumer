@@ -63,6 +63,14 @@ struct Subscription: Identifiable {
     var selected: Set<String>      // Mails, die in den Papierkorb sollen
     var action: AboAction = .behalten
     var unsubscribed = false
+    /// Aus dem Gedächtnis: wann zuletzt abgemeldet
+    var abgemeldetAm: Date?
+    /// Nach der Abmeldung (plus ein paar Tage Frist) kam trotzdem wieder Werbung
+    var trotzAbmeldung = false
+    /// Wird bei jedem Einlesen automatisch zum Löschen vorgeschlagen
+    var immerLoeschen = false
+    /// Mails seit dem letzten Einlesen
+    var neu = 0
 
     var ads: [MailItem] { items.filter(\.isAd) }
     var others: [MailItem] { items.filter { !$0.isAd } }
