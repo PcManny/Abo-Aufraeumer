@@ -46,6 +46,14 @@ enum Anleitung {
             "Die App versucht in dieser Reihenfolge: 1. Abmeldung mit einem Klick direkt beim Absender (ohne Browser), 2. eine Abmelde-Mail über Apple Mail, 3. die Abmeldeseite im Browser öffnen.",
             "Bei 3. steht der Newsletter im Ergebnis unter „Noch zu bestätigen“: Dort auf der Webseite die Abmeldung selbst bestätigen.",
             "Manche Absender brauchen ein paar Tage, bis wirklich keine Mails mehr kommen.",
+            "Die App merkt sich jede Abmeldung. Kommt mehr als 3 Tage danach trotzdem Werbung, steht der Absender ganz oben mit rotem Schild „kommt trotz Abmeldung“. Seine Werbung ist dann schon zum Löschen vorgeschlagen – auch bei jedem weiteren Mal.",
+            "Mit dem Schalter „künftig immer zum Löschen vorschlagen“ (rechts) lässt sich das für jeden Absender selbst ein- oder ausschalten.",
+        ]),
+        Abschnitt(titel: "Jeden Tag beim Hochfahren", symbol: "power", punkte: [
+            "Oben links ist „Beim Hochfahren starten“ angehakt: Die App startet dann beim Anmelden am Mac von selbst.",
+            "Sie wartet kurz, bis Mail die neuen Mails abgeholt hat, liest den Eingang ein und kommt nach vorne.",
+            "Neue Mails seit dem letzten Mal sind mit „neu“ markiert und stehen oben. Du entscheidest dann gleich: abmelden, löschen oder behalten – und klickst „Auswahl ausführen“.",
+            "Gelöscht wird nie ohne dich: Ohne „Auswahl ausführen“ passiert nichts.",
         ]),
         Abschnitt(titel: "Sicherheit", symbol: "lock", punkte: [
             "Zu Beginn ist überall „Behalten“ eingestellt. Ohne deine Auswahl passiert nichts.",
