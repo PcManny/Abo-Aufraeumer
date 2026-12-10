@@ -38,6 +38,8 @@ enum Anleitung {
         ]),
         Abschnitt(titel: "Werbung oder wichtig?", symbol: "checkmark.shield", punkte: [
             "Als Werbung gilt eine Mail, wenn sie einen Abmelde-Link im Kopf hat (wie fast jeder Newsletter).",
+            "Viele Werbe- und Spam-Mails haben keinen Abmelde-Link. Die erkennt die App am Betreff, z. B. an „Neuheiten“, „exklusiv“, „Geschenk“, „Black Week“ oder „%“. Antworten („Re:“, „AW:“) und ein einzelnes „Angebot“ (z. B. vom Handwerker) zählen dabei nicht als Werbung.",
+            "Auch gefälschte Absender werden erkannt, deren Name mit versteckten oder fremden Buchstaben geschrieben ist (z. B. ein falsches „Doctolib“).",
             "Steht im Betreff z. B. „Bestellung“, „Rechnung“, „Versand“, „Lieferung“, „Konto“ oder „Support“, bleibt die Mail im Postfach und ist nicht angehakt.",
             "Werbewörter wie „Rabatt“, „Gutschein“, „gratis“ oder „%“ gehen vor: „10 % auf deine Bestellung“ ist Werbung.",
             "Die App kann sich irren. Vor dem Ausführen kurz rechts nachsehen, was angehakt ist.",

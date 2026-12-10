@@ -59,7 +59,7 @@ Nur lesen, nichts verändern (zeigt die Gruppierung als Text):
 ## Technik
 
 Die App spricht per AppleScript mit Apple Mail und liest dabei nur den Eingang. Werbung erkennt sie am
-`List-Unsubscribe`-Header der Mails. Ins Internet geht nur die Abmeldung selbst, sonst sendet die App keine Daten.
+`List-Unsubscribe`-Header der Mails, bei Mails ohne diesen Header an Werbewörtern im Betreff. Ins Internet geht nur die Abmeldung selbst, sonst sendet die App keine Daten.
 
 - `Sources/AboAufraeumer/MailBridge.swift`: Anbindung an Mail (lesen, Papierkorb, Abmelde-Mail)
 - `Classifier.swift`: Header auswerten, Werbung erkennen, gruppieren
