@@ -104,6 +104,8 @@ struct RunReport {
         let name: String
         let detail: String
         let url: URL?
+        /// Mail, in der man selbst unten auf „Abmelden“ klicken kann
+        var mail: MailItem? = nil
     }
     var done: [Entry] = []
     var pending: [Entry] = []    // „Noch zu bestätigen“

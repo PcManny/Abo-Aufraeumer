@@ -44,7 +44,10 @@ enum Anleitung {
         ]),
         Abschnitt(titel: "Abmelden", symbol: "hand.raised", punkte: [
             "Die App versucht in dieser Reihenfolge: 1. Abmeldung mit einem Klick direkt beim Absender (ohne Browser), 2. eine Abmelde-Mail über Apple Mail, 3. die Abmeldeseite im Browser öffnen.",
-            "Bei 3. steht der Newsletter im Ergebnis unter „Noch zu bestätigen“: Dort auf der Webseite die Abmeldung selbst bestätigen.",
+            "Bei 3. steht der Newsletter im Ergebnis unter „Noch auf der Webseite bestätigen“: Im Browser auf der Abmeldeseite einmal auf „Abmelden“ bzw. „Bestätigen“ klicken.",
+            "Hat ein Absender gar keinen Abmelde-Link im Mailkopf, sucht die App im Mailtext nach „Abmelden“, „Abbestellen“ oder „Unsubscribe“ und öffnet diese Seite.",
+            "Findet sie auch dort nichts, steht der Absender unter „Selbst abmelden“: „Mail öffnen“ klicken, ganz nach unten scrollen und dort auf „Abmelden“ klicken. Seine Werbung wird ab dann jedes Mal zum Löschen vorgeschlagen.",
+            "Hat ein Absender mehrere Adressen mit gleichem Namen (z. B. holy.com und weareholy.com), meldet die App nur einmal ab und merkt sich das für alle Adressen.",
             "Manche Absender brauchen ein paar Tage, bis wirklich keine Mails mehr kommen.",
             "Die App merkt sich jede Abmeldung. Kommt mehr als 3 Tage danach trotzdem Werbung, steht der Absender ganz oben mit rotem Schild „kommt trotz Abmeldung“. Seine Werbung ist dann schon zum Löschen vorgeschlagen – auch bei jedem weiteren Mal.",
             "Mit dem Schalter „künftig immer zum Löschen vorschlagen“ (rechts) lässt sich das für jeden Absender selbst ein- oder ausschalten.",

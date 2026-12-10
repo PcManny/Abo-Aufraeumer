@@ -43,4 +43,36 @@ enum Unsubscriber {
         }
         return .failed("Keine nutzbare Abmeldeadresse")
     }
+
+    /// Sucht im Text einer Mail den Abmelde-Link (meist ganz unten, klein geschrieben).
+    static func linkImText(_ mail: MailItem) async -> URL? {
+        guard let source = try? await Task.detached(operation: { try MailBridge.source(of: mail) }).value else { return nil }
+        let body = Mime.body(fromSource: source)
+        let woerter = ["abmelden", "abbestellen", "abmeldung", "austragen", "unsubscribe", "opt-out", "optout", "newsletter kündigen", "keine e-mails mehr", "keine newsletter mehr"]
+        func passt(_ s: String) -> Bool { let l = s.lowercased(); return woerter.contains { l.contains($0) } }
+        func url(_ raw: String) -> URL? {
+            let s = raw.replacingOccurrences(of: "&amp;", with: "&").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let u = URL(string: s), let scheme = u.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return nil }
+            return u
+        }
+        if let html = body.html,
+           let re = try? NSRegularExpression(pattern: #"<a\s[^>]*href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>"#, options: [.caseInsensitive, .dotMatchesLineSeparators]) {
+            let ns = html as NSString
+            for m in re.matches(in: html, range: NSRange(location: 0, length: ns.length)) {
+                let href = ns.substring(with: m.range(at: 1))
+                let text = ns.substring(with: m.range(at: 2)).replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+                if passt(text) || passt(href), let u = url(href) { return u }
+            }
+        }
+        if let text = body.text {
+            // Reiner Text: Zeile mit „abmelden“ o. Ä. und einem Link darin oder direkt darunter
+            let zeilen = text.components(separatedBy: "\n")
+            for (i, zeile) in zeilen.enumerated() where passt(zeile) {
+                for kandidat in zeilen[i..<min(i + 3, zeilen.count)] {
+                    if let r = kandidat.range(of: #"https?://[^\s<>"\]\)]+"#, options: .regularExpression), let u = url(String(kandidat[r])) { return u }
+                }
+            }
+        }
+        return nil
+    }
 }
