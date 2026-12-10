@@ -259,11 +259,46 @@ final class AppModel {
 
         // 1. Abmelden
         let toUnsubscribe = todo.filter { $0.action == .abmeldenUndLoeschen }
-        for (n, sub) in toUnsubscribe.enumerated() {
-            phase = .executing("Abmelden \(n + 1) von \(toUnsubscribe.count): \(sub.name)")
-            let targets = sub.unsubscribeTargets
+        // Gleicher Name, verschiedene Absender-Adressen (z. B. holy.com und weareholy.com) = ein Newsletter.
+        // Einmal abmelden, auch wenn nur eine der Adressen einen Abmelde-Link hat.
+        var gruppen: [[Subscription]] = []
+        for sub in toUnsubscribe {
+            let key = sub.name.lowercased()
+            if let i = gruppen.firstIndex(where: { $0[0].name.lowercased() == key }) { gruppen[i].append(sub) } else { gruppen.append([sub]) }
+        }
+        for (n, gruppe) in gruppen.enumerated() {
+            let name = gruppe[0].name
+            phase = .executing("Abmelden \(n + 1) von \(gruppen.count): \(name)")
+            var gesehen = Set<String>()
+            let targets = (gruppe + subscriptions.filter { s in s.name.lowercased() == name.lowercased() && !gruppe.contains { $0.id == s.id } })
+                .flatMap(\.unsubscribeTargets)
+                .filter { gesehen.insert($0.listKey).inserted }
             if targets.isEmpty {
-                report.failed.append(.init(name: sub.name, detail: "Keine Abmeldeadresse in den Mails gefunden – bitte im Newsletter selbst abmelden.", url: nil))
+                // Kein Abmelde-Link im Mailkopf: im Text der neuesten Werbemails nach „Abmelden“ suchen
+                let mails = gruppe.flatMap(\.ads).sorted { $0.date > $1.date }
+                var gefunden: URL?
+                for mail in mails.prefix(3) {
+                    if let u = await Unsubscriber.linkImText(mail) { gefunden = u; break }
+                }
+                if let u = gefunden {
+                    NSWorkspace.shared.open(u)
+                    report.pending.append(.init(name: name, detail: "Die Abmeldeseite ist im Browser offen – dort auf „Abmelden“ bzw. „Bestätigen“ klicken.", url: u))
+                    for sub in gruppe {
+                        var eintrag = gedaechtnis.absender[sub.id] ?? .init(name: sub.name)
+                        eintrag.abgemeldetAm = Date()
+                        eintrag.wie = "Webseite geöffnet (Link aus dem Mailtext)"
+                        gedaechtnis.absender[sub.id] = eintrag
+                    }
+                    gedaechtnis.speichern()
+                } else {
+                    report.failed.append(.init(name: name, detail: "Die App hat in den Mails keinen Abmelde-Link gefunden. „Mail öffnen“ klicken, ganz nach unten scrollen und dort auf „Abmelden“ klicken. Die Werbung wird ab jetzt trotzdem jedes Mal zum Löschen vorgeschlagen.", url: nil, mail: mails.first ?? gruppe.first?.items.first))
+                    for sub in gruppe {
+                        var eintrag = gedaechtnis.absender[sub.id] ?? .init(name: sub.name)
+                        eintrag.immerLoeschen = true
+                        gedaechtnis.absender[sub.id] = eintrag
+                    }
+                    gedaechtnis.speichern()
+                }
                 continue
             }
             var wie: [String] = []
@@ -272,20 +307,22 @@ final class AppModel {
                 switch outcome {
                 case .done(let text):
                     wie.append(text)
-                    report.done.append(.init(name: sub.name, detail: targets.count > 1 ? "\(text) · Liste \(target.listKey)" : text, url: nil))
+                    report.done.append(.init(name: name, detail: targets.count > 1 ? "\(text) · Liste \(target.listKey)" : text, url: nil))
                 case .confirm(let url):
                     wie.append("Webseite geöffnet")
-                    report.pending.append(.init(name: sub.name, detail: "Auf der Webseite die Abmeldung bestätigen", url: url))
-                case .failed(let text): report.failed.append(.init(name: sub.name, detail: text, url: target.httpsURL))
+                    report.pending.append(.init(name: name, detail: "Auf der Webseite die Abmeldung bestätigen", url: url))
+                case .failed(let text): report.failed.append(.init(name: name, detail: text, url: target.httpsURL))
                 }
             }
             if !wie.isEmpty {
-                // Merken, damit die App später erkennt, wenn trotzdem wieder Werbung kommt
-                var eintrag = gedaechtnis.absender[sub.id] ?? .init(name: sub.name)
-                eintrag.name = sub.name
-                eintrag.abgemeldetAm = Date()
-                eintrag.wie = wie.joined(separator: " · ")
-                gedaechtnis.absender[sub.id] = eintrag
+                // Merken (für alle Adressen dieses Absenders), damit später auffällt, wenn trotzdem Werbung kommt
+                for sub in gruppe {
+                    var eintrag = gedaechtnis.absender[sub.id] ?? .init(name: sub.name)
+                    eintrag.name = sub.name
+                    eintrag.abgemeldetAm = Date()
+                    eintrag.wie = wie.joined(separator: " · ")
+                    gedaechtnis.absender[sub.id] = eintrag
+                }
                 gedaechtnis.speichern()
             }
         }

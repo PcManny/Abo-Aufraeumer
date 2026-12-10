@@ -430,32 +430,18 @@ struct ReportView: View {
             }
             List {
                 if !report.pending.isEmpty {
-                    Section("Noch zu bestätigen (\(report.pending.count))") {
-                        ForEach(report.pending) { entry in
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(entry.name).bold()
-                                    Text(entry.detail).font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if let url = entry.url { Button("Seite öffnen") { NSWorkspace.shared.open(url) } }
-                            }
-                        }
-                    }
+                    Section {
+                        Text("Bei diesen Absendern hat sich die Abmeldeseite im Browser (Safari) geöffnet. Dort einmal auf „Abmelden“ bzw. „Bestätigen“ klicken – dann ist es erledigt. Ist die Seite schon zu, hier auf „Seite öffnen“ klicken.")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        ForEach(report.pending) { entry in eintragZeile(entry, symbol: "safari", farbe: .blue) }
+                    } header: { Text("Noch auf der Webseite bestätigen (\(report.pending.count))") }
                 }
                 if !report.failed.isEmpty {
-                    Section("Bitte selbst erledigen (\(report.failed.count))") {
-                        ForEach(report.failed) { entry in
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(entry.name).bold()
-                                    Text(entry.detail).font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if let url = entry.url { Button("Seite öffnen") { NSWorkspace.shared.open(url) } }
-                            }
-                        }
-                    }
+                    Section {
+                        Text("Hier konnte die App nicht selbst abmelden, weil der Absender keinen Abmelde-Link mitschickt, den sie findet. So geht es von Hand: „Mail öffnen“ klicken, in der Mail ganz nach unten scrollen und auf „Abmelden“ oder „Newsletter abbestellen“ klicken (steht meist ganz klein). Wer das nicht will: Die Werbung dieser Absender schlägt die App ab jetzt bei jedem Start zum Löschen vor.")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        ForEach(report.failed) { entry in eintragZeile(entry, symbol: "hand.point.up.left", farbe: .orange) }
+                    } header: { Text("Selbst abmelden (\(report.failed.count))") }
                 }
                 if !report.done.isEmpty {
                     Section("Abgemeldet (\(report.done.count))") {
@@ -482,6 +468,25 @@ struct ReportView: View {
 }
 
 // MARK: - Ausführliche Rückfrage
+
+
+extension ReportView {
+    @ViewBuilder func eintragZeile(_ entry: RunReport.Entry, symbol: String, farbe: Color) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: symbol).foregroundStyle(farbe).frame(width: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.name).bold()
+                Text(entry.detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            if let mail = entry.mail {
+                Button("Mail öffnen") { try? MailBridge.openInMail(mail) }
+            }
+            if let url = entry.url { Button("Seite öffnen") { NSWorkspace.shared.open(url) } }
+        }
+        .padding(.vertical, 2)
+    }
+}
 
 struct BigConfirmView: View {
     @Environment(AppModel.self) private var model
