@@ -219,12 +219,27 @@ enum MailBridge {
         try run(contentScript, args: [mail.account, mail.mailbox, String(mail.mailID)])
     }
 
+    /// Sucht die Mail erst im Eingang, sonst (z. B. schon gelöscht) in allen Postfächern des Kontos über die Message-ID.
     private static let openScript = """
     on run argv
       set mid to (item 3 of argv) as integer
+      set hid to item 4 of argv
       tell application "Mail"
-        set mb to mailbox (item 2 of argv) of account (item 1 of argv)
-        open (first message of mb whose id is mid)
+        set acc to account (item 1 of argv)
+        set m to missing value
+        try
+          set m to first message of mailbox (item 2 of argv) of acc whose id is mid
+        end try
+        if m is missing value and hid is not "" then
+          repeat with mb in mailboxes of acc
+            try
+              set m to first message of mb whose message id is hid
+              exit repeat
+            end try
+          end repeat
+        end if
+        if m is missing value then error "Die Mail wurde nicht gefunden – vielleicht ist der Papierkorb schon geleert."
+        open m
         activate
       end tell
     end run
@@ -240,6 +255,32 @@ enum MailBridge {
     end run
     """
 
+    private static let sourcesScript = """
+    on run argv
+      set out to {}
+      tell application "Mail"
+        set mb to mailbox (item 2 of argv) of account (item 1 of argv)
+        repeat with k from 3 to count of argv
+          set s to ""
+          try
+            set s to source of (first message of mb whose id is ((item k of argv) as integer))
+          end try
+          set end of out to s
+        end repeat
+      end tell
+      set AppleScript's text item delimiters to character id 30
+      return out as string
+    end run
+    """
+
+    /// Quelltexte mehrerer Mails derselben Mailbox auf einmal – viel schneller als einzeln. Nicht lesbare sind leer.
+    static func sources(account: String, mailbox: String, ids: [Int]) throws -> [String] {
+        let text = try run(sourcesScript, args: [account, mailbox] + ids.map(String.init))
+        let parts = text.split(separator: "\u{1E}", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == ids.count else { throw BridgeError(message: "Anzahl der Mailtexte passt nicht") }
+        return parts
+    }
+
     /// Kompletter Quelltext der Mail (für die gerenderte Vorschau).
     static func source(of mail: MailItem) throws -> String {
         try run(sourceScript, args: [mail.account, mail.mailbox, String(mail.mailID)])
@@ -247,7 +288,7 @@ enum MailBridge {
 
     /// Öffnet die Mail in Apple Mail (mit Bildern und Layout).
     static func openInMail(_ mail: MailItem) throws {
-        _ = try run(openScript, args: [mail.account, mail.mailbox, String(mail.mailID)])
+        _ = try run(openScript, args: [mail.account, mail.mailbox, String(mail.mailID), mail.messageIDHeader])
     }
 
     // MARK: - Abmelde-Mail

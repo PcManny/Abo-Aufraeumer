@@ -1,7 +1,20 @@
 import SwiftUI
 
+/// Schließt man das Hauptfenster, beendet sich das Programm ganz (sonst lief es unsichtbar weiter).
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    static let hauptTitel = "Werbung & Abos-Aufräumer in E-Mails"
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
+            guard let w = note.object as? NSWindow, w.title == AppDelegate.hauptTitel else { return }
+            DispatchQueue.main.async { NSApp.terminate(nil) }
+        }
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}
+
 @main
 struct AboAufraeumerApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model = AppModel()
 
     init() {
@@ -116,6 +129,7 @@ struct ScanningView: View {
 
 struct MainView: View {
     @Environment(AppModel.self) private var model
+    @FocusState private var listeAktiv: Bool
 
     var body: some View {
         @Bindable var model = model
@@ -126,7 +140,14 @@ struct MainView: View {
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("Absender suchen", text: $model.search).textFieldStyle(.plain)
-                    Text("\(model.visible.count) Newsletter").font(.caption).foregroundStyle(.secondary)
+                    Text("\(model.visible.count) Newsletter").font(.caption).foregroundStyle(.secondary).fixedSize()
+                    Button("Alle markieren") {
+                        model.alleNewsletterMarkieren()
+                        listeAktiv = true
+                    }
+                    .controlSize(.small).fixedSize()
+                    .disabled(model.visible.isEmpty || model.alleMarkiert)
+                    .help("Alle Newsletter in der Liste markieren (⌘ A)")
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 Divider()
@@ -146,12 +167,15 @@ struct MainView: View {
                     SubscriptionRow(sub: sub).tag(sub.id)
                 }
                 .listStyle(.sidebar)
+                .focused($listeAktiv)
             }
             .frame(minWidth: 340, idealWidth: 380, maxWidth: 560)
 
             Group {
                 if let sub = model.selectedSubscription {
                     DetailView(sub: sub)
+                } else if model.markierte.count > 1 {
+                    MehrereAnsicht(subs: model.markierte)
                 } else {
                     ContentUnavailableView("Kein Newsletter ausgewählt", systemImage: "envelope")
                 }
@@ -184,7 +208,11 @@ struct MainView: View {
                 .disabled(model.phase != .ready)
             }
         }
-        .onAppear { SpaceKeyMonitor.install(model) }
+        .onAppear {
+            SpaceKeyMonitor.install(model)
+            // Sonst steht der Cursor nach dem Start im Suchfeld und Tasten wirken nicht auf die Liste
+            DispatchQueue.main.async { listeAktiv = true }
+        }
         .confirmationDialog("Auswahl ausführen?", isPresented: $model.showConfirm) {
             Button("Ausführen") { Task { await model.execute() } }
             Button("Abbrechen", role: .cancel) {}
@@ -241,6 +269,8 @@ struct SubscriptionRow: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .help("Klicken zum Ändern")
+                // Mit ⌘ oder ⇧ geht der Klick durch das Schild hindurch an die Zeile
+                .allowsHitTesting(!model.markierTaste)
             }
         }
         .padding(.vertical, 3)
@@ -274,6 +304,44 @@ struct ActionBadge: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 8).padding(.vertical, 3)
             .background(color.gradient, in: Capsule())
+    }
+}
+
+/// Rechts, wenn links mehrere Newsletter markiert sind: eine Aktion für alle zusammen
+struct MehrereAnsicht: View {
+    @Environment(AppModel.self) private var model
+    let subs: [Subscription]
+
+    /// Gemeinsame Aktion – nil, wenn die markierten Newsletter verschieden eingestellt sind
+    private var gemeinsam: AboAction? {
+        let alle = Set(subs.map(\.action))
+        return alle.count == 1 ? alle.first : nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("\(subs.count) Newsletter markiert").font(.title2.bold())
+            Text("Die Aktion gilt für alle markierten Newsletter zusammen.").foregroundStyle(.secondary)
+            Picker("Aktion", selection: Binding(get: { gemeinsam }, set: { neu in
+                if let neu, let id = subs.first?.id { model.aktionSetzen(id, neu) }
+            })) {
+                ForEach(AboAction.allCases) { Text($0.rawValue).tag(Optional($0)) }
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 460)
+            List(subs) { sub in
+                HStack {
+                    Text(sub.name).lineLimit(1)
+                    Spacer()
+                    Text("\(sub.selected.count) von \(sub.items.count) Mails angehakt")
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    Text(sub.action.short).font(.caption.bold()).frame(width: 70, alignment: .trailing)
+                }
+            }
+            .listStyle(.inset)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
@@ -325,7 +393,7 @@ struct DetailView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Divider()
         VStack(spacing: 0) {
-            List(selection: Binding(get: { model.focusedMailID }, set: { model.focusedMailID = $0 })) {
+            List(selection: Binding(get: { model.focusedMailIDs }, set: { model.focusedMailIDs = $0 })) {
 
                 Section {
                     ForEach(sub.ads) { MailRow(sub: sub, mail: $0).tag($0.id) }
@@ -343,9 +411,7 @@ struct DetailView: View {
             }
             .listStyle(.inset)
             // Mail anklicken (markieren) = Vorschau öffnen; mit Pfeiltasten weiterblättern
-            .onChange(of: model.focusedMailID) { _, new in
-                if let new { model.previewMailID = new }
-            }
+            .onChange(of: model.focusedMailIDs) { model.vorschauNachMarkierung(sub) }
             .frame(height: previewMail == nil ? nil : 190)
 
             if let mail = previewMail {
@@ -480,7 +546,18 @@ extension ReportView {
             }
             Spacer()
             if let mail = entry.mail {
-                Button("Mail öffnen") { try? MailBridge.openInMail(mail) }
+                Button("Mail öffnen") {
+                    Task.detached {
+                        do { try MailBridge.openInMail(mail) } catch {
+                            await MainActor.run {
+                                let a = NSAlert()
+                                a.messageText = "Mail lässt sich nicht öffnen"
+                                a.informativeText = error.localizedDescription
+                                a.runModal()
+                            }
+                        }
+                    }
+                }
             }
             if let url = entry.url { Button("Seite öffnen") { NSWorkspace.shared.open(url) } }
         }

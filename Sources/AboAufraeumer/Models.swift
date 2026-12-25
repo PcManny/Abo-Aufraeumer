@@ -14,7 +14,9 @@ struct MailItem: Identifiable, Hashable {
     let unsubscribeURLs: [URL]
     let oneClick: Bool
     /// true = Werbung/Newsletter, false = vermutlich wichtig (Bestellung, Rechnung, Support …)
-    let isAd: Bool
+    var isAd: Bool
+    /// „Message-ID“ aus dem Mailkopf – findet die Mail auch nach dem Verschieben in den Papierkorb wieder
+    var messageIDHeader: String = ""
 
     var hasUnsubscribe: Bool { !unsubscribeURLs.isEmpty }
 }

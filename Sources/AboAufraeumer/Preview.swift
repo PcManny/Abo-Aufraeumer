@@ -10,7 +10,8 @@ struct MailRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Toggle("", isOn: model.mailBinding(sub: sub.id, mail: mail.id))
+            Toggle("", isOn: Binding(get: { sub.selected.contains(mail.id) },
+                                     set: { model.hakenSetzen(sub: sub.id, mail: mail.id, $0) }))
                 .toggleStyle(.checkbox)
                 .labelsHidden()
             HStack {
@@ -23,12 +24,8 @@ struct MailRow: View {
                 Image(systemName: "eye").font(.caption).foregroundStyle(.tertiary)
             }
             .contentShape(Rectangle())
-            // Ein Klick = markieren und Vorschau zeigen (wie Leertaste)
-            .onTapGesture {
-                model.focusedMailID = mail.id
-                model.previewMailID = mail.id
-            }
-            .help("Klicken oder Leertaste für die Vorschau")
+            // Klicks verarbeitet die Liste selbst – eine eigene Klick-Geste würde ⌘- und ⇧-Klick verschlucken
+            .help("Klicken oder Leertaste für die Vorschau, mit ⌘ oder ⇧ mehrere markieren")
         }
         .opacity(sub.action == .behalten ? 0.55 : 1)
     }

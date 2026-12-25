@@ -7,10 +7,11 @@ enum Classifier {
     static let keepKeywords = [
         "bestellung", "bestellbestätigung", "ihre bestellung", "deine bestellung", "auftrag",
         "rechnung", "invoice", "receipt", "quittung", "beleg", "zahlung", "payment", "gutschrift", "erstattung", "refund",
-        "versand", "versendet", "verschickt", "lieferung", "zustellung", "sendung", "tracking", "shipped", "shipping", "delivery",
+        "versand", "versendet", "verschickt", "lieferung", "zustellung", "sendung", "trackingnummer", "tracking-nummer", "tracking number", "tracking-id", "sendungsverfolgung", "shipped", "shipping", "delivery",
         "order #", "order confirmation", "your order", "ticket", "support", "anfrage", "case #",
         "passwort", "password", "sicherheitshinweis", "sicherheitswarnung", "security alert", "anmeldung bei", "login", "verifizierung", "verification", "bestätigungscode", "sicherheitscode", "einmalcode",
-        "konto", "vertrag", "kündigung", "neuer verkauf", "retoure", "rücksendung"
+        "konto", "vertrag", "kündigung", "neuer verkauf", "retoure", "rücksendung", "ebon", "kassenbon", "schadenfall", "termin", "garantie", "zertifikat",
+        "sicherheitsvorfall"   // „Information über einen IT-Sicherheitsvorfall“ kommt oft über den Newsletter-Versand, ist aber wichtig
     ]
 
     /// Werbewörter: Steht eins davon im Betreff, ist es Werbung – auch wenn dort „Bestellung“ o. Ä. vorkommt
@@ -19,8 +20,53 @@ enum Classifier {
         "%", "gutschein", "rabatt", "gratis", "kostenlos", "kostensl", "sichern", "angebot", "sale", "deal",
         "vorteil", "lohnt sich", "schenken", "uvp", "sonderkondition", "nur heute", "zinsen", "aktion", "jetzt schnell",
         "nur noch heute", "exklusiv", "gewinnspiel", "gift card", "geschenk", "x-mas", "black friday", "black week",
-        "cyber monday", "adventskalender", "neue designs", "neuheiten", "entdecke", "newsletter", "% off"
+        "cyber monday", "adventskalender", "neue designs", "neuheiten", "entdecke", "newsletter", "% off", "letzte chance", "nicht verpassen", "nur für kurze zeit", "limited time", "last chance", "neues gibt", "jetzt bestellt werden", "jetzt erhältlich", "jetzt verfügbar", "sonderpreis", "wieder auf lager",
+        // Cults: Meldungen über Downloads und neue Designs anderer gelten als Werbung (Verkäufe/Zahlungen bleiben)
+        "benachrichtigung über den download", "neues design veröffentlicht"
     ]
+
+    /// Diese Betreffe sind immer Werbung, auch wenn darin ein „wichtiges“ Wort vorkommt
+    /// (z. B. Cults: „Benachrichtigung über den Download Support wedge …“ – „Support“ ist dort nur der Produktname).
+    static let immerWerbung = ["benachrichtigung über den download", "neues design veröffentlicht"]
+
+    /// Mails mit einem Anmelde-Link oder Einmal-Code und tägliche FRITZ!-Berichte. Der Link gilt nur kurz – nach einem Tag ist die Mail überflüssig
+    /// und wird (wie Werbung) zum Löschen vorgeschlagen. Die neueste vom selben Tag bleibt.
+    static let anmeldeWoerter = [
+        "sicherer link", "sicheren link", "anmeldelink", "anmelde-link", "login-link", "login link", "magic link",
+        "sign in to", "sign-in link", "your login code", "your verification code", "bestätigungscode", "einmalcode",
+        "einmal-code", "sicherheitscode", "anmeldecode", "verifizierungscode", "dein code", "ihr code",
+        // tägliche Berichte der FRITZ!Box / des FRITZ!Repeaters: nur der neueste ist interessant
+        "fritz!repeater-info", "fritz!box-info", "fritz!powerline-info", "nutzungs- und verbindungsdaten"
+    ]
+
+    /// Bitten um Bewertungen und Umfragen von Firmen – keine Unterhaltung, sondern Werbung in eigener Sache.
+    static let umfrageWoerter = [
+        "wie zufrieden", "zufriedenheitsbefragung", "zufriedenheistbefragung", "zufriedenheit ist uns wichtig", "zufriedenheit wichtig ist",
+        "deine erfahrung mit", "ihre erfahrung mit", "wie viele sterne", "how was your", "artikel bewerten",
+        "gib eine bewertung", "kundenumfrage"
+    ]
+
+    /// Mails ohne Abmelde-Link im Mailkopf, die nach Service aussehen. Bei ihnen reicht ein Abmelde-Link im Mailtext nicht als Zeichen für Werbung.
+    static let serviceWoerter = ["paket", "mitgliedschaft", "buchung", "antrag", "prämieneinlösung", "registrierung", "postfach"]
+
+    /// Antworten („Re:“, „AW:“) sind meist echte Unterhaltungen.
+    static func istAntwort(_ subject: String) -> Bool {
+        subject.range(of: #"^\s*(re|aw|wg|fw|fwd)\s*:"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// Soll der Mailtext nach einem Abmelde-Link durchsucht werden? Nur, wenn Kopf und Betreff nichts verraten haben.
+    static func brauchtTextpruefung(_ mail: MailItem) -> Bool {
+        let lower = mail.subject.lowercased()
+        return !mail.isAd && !mail.hasUnsubscribe && !istAntwort(mail.subject)
+            && importantKeyword(in: mail.subject) == nil
+            && !serviceWoerter.contains { lower.contains($0) }
+    }
+
+    static func istAbgelaufeneAnmeldung(_ subject: String, date: Date) -> Bool {
+        let lower = subject.lowercased()
+        guard anmeldeWoerter.contains(where: { lower.contains($0) }) else { return false }
+        return date < Date().addingTimeInterval(-24 * 3600)
+    }
 
     /// Kurze englische Werbewörter zählen nur als ganzes Wort („Win Gift Cards“ ja, „Windows“ nein).
     private static let promoWholeWords: [NSRegularExpression] = ["win", "free"].compactMap {
@@ -38,8 +84,29 @@ enum Classifier {
             lower = lower.replacingOccurrences(of: #"angebot(?!e)"#, with: "", options: .regularExpression)
         }
         if promoWords.contains(where: { lower.contains($0) }) { return true }
+        // Preisvergleich wie „Nur 2,99 statt 29,90 EUR“ oder „0,- statt 440,48 EUR“
+        if lower.range(of: #"\d[\d.,]*[-–]*\s*(€|eur|euro)?\s*statt\s*\d"#, options: .regularExpression) != nil { return true }
+        // „25 € Weihnachtsgeld“, „10€ Dankeschön Bonus“
+        if lower.range(of: #"\d\s*(€|eur|euro)\s+(\S+\s+)?(bonus|weihnachtsgeld|cashback|startguthaben)"#, options: .regularExpression) != nil { return true }
+        // „… kann jetzt auf ooni.com bestellt werden“
+        if lower.range(of: #"jetzt (auf|bei|im) .{1,40}bestellt werden"#, options: .regularExpression) != nil { return true }
         let range = NSRange(subject.startIndex..., in: subject)
         return promoWholeWords.contains { $0.firstMatch(in: subject, range: range) != nil }
+    }
+
+    /// Absender-Adressen, die nur für Werbung benutzt werden (news.delonghi.com, email-telekom.de, newsletter@…).
+    /// Mails von dort gelten als Werbung, außer im Betreff steht etwas Wichtiges wie „Rechnung“.
+    static func werbeAbsender(_ address: String) -> Bool {
+        let lower = address.lowercased()
+        guard let at = lower.lastIndex(of: "@") else { return false }
+        let lokal = String(lower[..<at]), domain = String(lower[lower.index(after: at)...])
+        let lokalWoerter = ["newsletter", "news", "marketing", "angebot", "angebote", "deals", "promo", "aktionen"]
+        if lokalWoerter.contains(lokal) { return true }
+        let labels = domain.split(separator: ".").map(String.init)
+        let werbeTeile = ["news", "newsletter", "mailing", "marketing", "promo", "angebote", "nl", "e-news", "customer-mail"]
+        if labels.dropLast(2).contains(where: { werbeTeile.contains($0) }) { return true }
+        // z. B. email-telekom.de, newsletter-shop.de
+        return labels.contains { $0.hasPrefix("email-") || $0.hasPrefix("newsletter-") || $0.hasPrefix("news-") }
     }
 
     /// Typisch für gefälschte Absender: unsichtbare Zeichen oder kyrillische Buchstaben,
@@ -96,15 +163,16 @@ enum Classifier {
         let precedenceBulk = ["bulk", "list"].contains((headers["precedence"] ?? "").lowercased().trimmingCharacters(in: .whitespaces))
         // Viele Werbe-Mails (und fast alle Spam-Mails) haben keinen Abmelde-Link im Kopf.
         // Die erkennt die App am Betreff – aber nur, wenn darin nichts Wichtiges wie „Anfrage“ oder „Rechnung“ steht.
-        // Antworten („Re:“, „AW:“) sind meist echte Unterhaltungen.
-        let istAntwort = subject.range(of: #"^\s*(re|aw|wg|fw|fwd)\s*:"#, options: .regularExpression) != nil
-        let werbungAmBetreff = !istAntwort && keyword == nil && looksPromo(raw.subject, streng: true)
-        let isAd = !looksImportant && (!urls.isEmpty || precedenceBulk || werbungAmBetreff || looksFake(name))
+        let umfrage = umfrageWoerter.contains { subject.contains($0) }
+        let werbungAmBetreff = !istAntwort(raw.subject) && keyword == nil && (umfrage || looksPromo(raw.subject, streng: true))
+        let immer = immerWerbung.contains { subject.contains($0) }
+        let isAd = immer || istAbgelaufeneAnmeldung(raw.subject, date: raw.date) || !looksImportant && (!urls.isEmpty || precedenceBulk || werbungAmBetreff || looksFake(name) || werbeAbsender(address))
         return MailItem(
             id: "\(raw.account)|\(raw.mailbox)|\(raw.mailID)",
             mailID: raw.mailID, account: raw.account, mailbox: raw.mailbox,
             senderName: name, senderAddress: address, subject: raw.subject, date: raw.date,
-            listID: listID, unsubscribeURLs: urls, oneClick: oneClick, isAd: isAd)
+            listID: listID, unsubscribeURLs: urls, oneClick: oneClick, isAd: isAd,
+            messageIDHeader: (headers["message-id"] ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "<> ")))
     }
 
     /// Gruppiert nach Absender-Domain. Es werden nur Gruppen gezeigt, die Newsletter enthalten.

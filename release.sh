@@ -6,7 +6,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 PROFILE="${NOTARY_PROFILE:-MacCleaner-Notar}"
-ID=$(security find-identity -v -p codesigning | awk '/Developer ID Application/ {print $2; exit}')
+# Zertifikat aus dem Anmelde-Schlüsselbund (das im System-Schlüsselbund fragt nach dem Admin-Passwort)
+ID=$(security find-identity -v -p codesigning ~/Library/Keychains/login.keychain-db | awk '/Developer ID Application/ {print $2; exit}')
 [[ -n "$ID" ]] || { echo "FEHLER: kein Zertifikat „Developer ID Application“ im Schlüsselbund"; exit 1; }
 NAME="Werbung & Abos-Aufräumer in E-Mails"
 ZIEL="Installation"

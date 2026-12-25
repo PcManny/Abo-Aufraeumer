@@ -95,12 +95,20 @@ final class AppModel {
     }
     var phase: Phase = .idle
     var errorMessage: String?
-    var selection: Subscription.ID? {
+    /// Links markierte Newsletter (⌘-Klick und ⇧-Klick markieren mehrere)
+    var selection: Set<Subscription.ID> = [] {
         didSet {
+            guard selection != oldValue else { return }
+            rechtsAktiv = false
             // Newsletter, die du selbst angeklickt hast, gelten als „gesehen“
-            if let id = selection, !autoSelecting { seen.insert(id) }
+            if !autoSelecting { seen.formUnion(selection) }
+            // Markierung und Vorschau rechts gehören zum vorigen Newsletter
+            focusedMailIDs = []
+            if previewMailID != nil { previewMailID = nil }
         }
     }
+    /// Markierte Newsletter, die gerade in der Liste stehen (bei einer Suche nur die Treffer)
+    var markierte: [Subscription] { visible.filter { selection.contains($0.id) } }
     /// Angesehene Newsletter (bleibt beim Neu-Einlesen erhalten)
     var seen: Set<String> = []
     private var autoSelecting = false
@@ -108,7 +116,7 @@ final class AppModel {
     /// Wählt einen Newsletter aus, ohne ihn als gesehen zu markieren.
     private func autoSelect(_ id: Subscription.ID?) {
         autoSelecting = true
-        selection = id
+        selection = id.map { [$0] } ?? []
         autoSelecting = false
     }
     var search = ""
@@ -126,15 +134,37 @@ final class AppModel {
         if isLargeSelection { showBigConfirm = true } else { showConfirm = true }
     }
     var showReport = false
-    /// Markierte Mail rechts (für Leertaste/Pfeiltasten)
-    var focusedMailID: String?
+    /// Markierte Mails rechts (für Leertaste/Pfeiltasten, mit ⌘ oder ⇧ auch mehrere)
+    var focusedMailIDs: Set<String> = [] {
+        didSet { if !focusedMailIDs.isEmpty { rechtsAktiv = true } }
+    }
+    /// Wurde zuletzt rechts bei den Mails geklickt? Dann gilt ⌘ A dort, sonst links.
+    private var rechtsAktiv = false
+
+    /// ⌘ oder ⇧ ist gerade gedrückt: Klicks sollen dann nur markieren
+    var markierTaste = false
+
+    var alleMarkiert: Bool { !visible.isEmpty && markierte.count == visible.count }
+
+    /// Alle Newsletter in der Liste markieren (bei einer Suche nur die Treffer)
+    func alleNewsletterMarkieren() { selection = Set(visible.map(\.id)) }
+
+    /// ⌘ A: rechts alle Mails, wenn dort zuletzt geklickt wurde, sonst links alle Newsletter
+    func allesMarkieren() {
+        if rechtsAktiv, let sub = selectedSubscription {
+            focusedMailIDs = Set(sub.items.map(\.id))
+        } else {
+            alleNewsletterMarkieren()
+        }
+    }
     /// Mail, deren Vorschau gerade offen ist
     var previewMailID: String? {
         didSet {
             // Beim Schließen Markierung lösen, damit ein erneuter Klick auf dieselbe Mail wieder öffnet
             if previewMailID == nil, let old = oldValue {
                 lastPreviewedMailID = old
-                focusedMailID = nil
+                // … aber eine Mehrfach-Markierung nicht verlieren
+                if focusedMailIDs.count <= 1 { focusedMailIDs = [] }
             }
         }
     }
@@ -150,7 +180,8 @@ final class AppModel {
     }
 
     var selectedSubscription: Subscription? {
-        subscriptions.first { $0.id == selection }
+        if selection.count > 1 { return markierte.count == 1 ? markierte[0] : nil }
+        return subscriptions.first { selection.contains($0.id) }
     }
 
     // MARK: - Vorschau
@@ -176,11 +207,40 @@ final class AppModel {
     func actionBinding(_ id: String) -> Binding<AboAction> {
         Binding(
             get: { self.subscriptions.first { $0.id == id }?.action ?? .behalten },
-            set: { value in
-                if let i = self.subscriptions.firstIndex(where: { $0.id == id }) {
-                    self.subscriptions[i].action = value
-                }
-            })
+            set: { self.aktionSetzen(id, $0) })
+    }
+
+    /// Setzt die Aktion. Gehört der Newsletter zu mehreren markierten, gilt sie für alle markierten.
+    func aktionSetzen(_ id: String, _ value: AboAction) {
+        let gruppe = markierte.map(\.id)
+        let ids = gruppe.count > 1 && gruppe.contains(id) ? Set(gruppe) : [id]
+        for i in subscriptions.indices where ids.contains(subscriptions[i].id) {
+            subscriptions[i].action = value
+        }
+    }
+
+    /// Markierte Mails eines Newsletters
+    func markierteMails(_ sub: Subscription) -> Set<String> {
+        focusedMailIDs.intersection(sub.items.map(\.id))
+    }
+
+    /// Häkchen in der Liste. Gehört die Mail zu mehreren markierten, gilt es für alle markierten.
+    func hakenSetzen(sub id: String, mail: String, _ on: Bool) {
+        guard let i = subscriptions.firstIndex(where: { $0.id == id }) else { return }
+        let gruppe = markierteMails(subscriptions[i])
+        let ids = gruppe.count > 1 && gruppe.contains(mail) ? gruppe : [mail]
+        if on { subscriptions[i].selected.formUnion(ids) } else { subscriptions[i].selected.subtract(ids) }
+    }
+
+    /// Nach dem Markieren rechts: die passende Mail in der Vorschau zeigen.
+    func vorschauNachMarkierung(_ sub: Subscription) {
+        let ids = markierteMails(sub)
+        if ids.count > 1 {
+            // Beim Markieren mehrerer Mails die Liste in voller Höhe zeigen
+            if previewMailID != nil { previewMailID = nil }
+        } else if let id = ids.first, !markierTaste {
+            previewMailID = id
+        }
     }
 
     func mailBinding(sub id: String, mail: String) -> Binding<Bool> {
@@ -232,6 +292,19 @@ final class AppModel {
                 items += raws.map(Classifier.makeItem)
                 done += inbox.count
                 phase = .scanning(done: done, total: total)
+            }
+            // Manche Werbung verrät sich erst durch den „Abmelden“-Link unten im Mailtext
+            let gelesen = items
+            let (geprueft, ungeprueft) = await Task.detached {
+                TextPruefung.ergaenzen(gelesen) { n, von in
+                    Task { @MainActor in
+                        if case .scanning = self.phase { self.phase = .scanning(done: n, total: von) }
+                    }
+                }
+            }.value
+            items = geprueft
+            if ungeprueft > 0 {
+                errorMessage = "Bei \(ungeprueft) Mails ließ sich der Text nicht lesen. Dort kann Werbung übersehen worden sein. Beim nächsten Einlesen wird es noch einmal versucht."
             }
             subscriptions = Classifier.group(items)
             vorherigerScan = gedaechtnis.letzterScan
@@ -355,7 +428,8 @@ final class AppModel {
             subscriptions[i].neu = subscriptions[i].items.filter { m in vorherigerScan.map { m.date > $0 } ?? false }.count
         }
         subscriptions.removeAll { $0.items.isEmpty }
-        if let sel = selection, !subscriptions.contains(where: { $0.id == sel }) { autoSelect(subscriptions.first?.id) }
+        let nochDa = selection.intersection(subscriptions.map(\.id))
+        if nochDa.isEmpty { autoSelect(subscriptions.first?.id) } else if nochDa != selection { selection = nochDa }
 
         self.report = report
         phase = .ready
@@ -368,10 +442,32 @@ final class AppModel {
 @MainActor
 enum SpaceKeyMonitor {
     private static var token: Any?
+    private static var tastenToken: [Any] = []
 
     static func install(_ model: AppModel) {
         guard token == nil else { return }
+        let merken = { (flags: NSEvent.ModifierFlags) in
+            let an = !flags.intersection([.command, .shift]).isEmpty
+            if model.markierTaste != an { model.markierTaste = an }
+        }
+        if let t = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged, handler: { merken($0.modifierFlags); return $0 }) {
+            tastenToken.append(t)
+        }
+        // Wurde die Taste in einem anderen Programm gedrückt oder losgelassen (z. B. ⌘ Tab), neu nachsehen
+        for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
+            tastenToken.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { merken(NSEvent.modifierFlags) }
+            })
+        }
         token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // ⌘ A markiert in den Listen, egal wo der Fokus liegt – außer im Suchfeld steht schon Text
+            if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+               event.charactersIgnoringModifiers?.lowercased() == "a" {
+                guard model.phase == .ready, event.window?.title == AppDelegate.hauptTitel, event.window?.attachedSheet == nil else { return event }
+                if let text = event.window?.firstResponder as? NSTextView, !text.isEditable || !text.string.isEmpty { return event }
+                model.allesMarkieren()
+                return nil
+            }
             guard event.keyCode == 49,   // Leertaste
                   event.modifierFlags.intersection([.command, .option, .control]).isEmpty else { return event }
             if let responder = event.window?.firstResponder as? NSTextView, responder.isEditable { return event }
@@ -380,9 +476,12 @@ enum SpaceKeyMonitor {
                 return nil
             }
             guard let sub = model.selectedSubscription else { return event }
-            let id = (model.focusedMailID ?? model.lastPreviewedMailID).flatMap { f in sub.items.contains { $0.id == f } ? f : nil } ?? sub.items.first?.id
+            let markiert = model.markierteMails(sub)
+            let id = sub.items.first { markiert.contains($0.id) }?.id
+                ?? sub.items.first { $0.id == model.lastPreviewedMailID }?.id
+                ?? sub.items.first?.id
             guard let id else { return event }
-            model.focusedMailID = id
+            if !markiert.contains(id) { model.focusedMailIDs = [id] }
             model.previewMailID = id
             return nil
         }
