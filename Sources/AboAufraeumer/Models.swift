@@ -91,6 +91,13 @@ struct Subscription: Identifiable {
         return result
     }
 
+    /// Vorschlag bei „immer löschen“: Wer noch nie abgemeldet wurde und sich ohne Webseite abmelden lässt,
+    /// wird auch abgemeldet. Nur Löschen hilft sonst nicht, die Werbung kommt jeden Tag neu.
+    var vorschlag: AboAction {
+        let ziele = unsubscribeTargets
+        return abgemeldetAm == nil && !ziele.isEmpty && !ziele.contains(where: \.needsWebsite) ? .abmeldenUndLoeschen : .werbungLoeschen
+    }
+
     var methodSummary: String {
         let targets = unsubscribeTargets
         if targets.isEmpty { return "Keine Abmeldeadresse gefunden" }

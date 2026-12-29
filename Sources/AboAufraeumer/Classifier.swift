@@ -27,7 +27,7 @@ enum Classifier {
 
     /// Diese Betreffe sind immer Werbung, auch wenn darin ein „wichtiges“ Wort vorkommt
     /// (z. B. Cults: „Benachrichtigung über den Download Support wedge …“ – „Support“ ist dort nur der Produktname).
-    static let immerWerbung = ["benachrichtigung über den download", "neues design veröffentlicht"]
+    static let immerWerbung = ["benachrichtigung über den download", "neues design veröffentlicht", "sie haben ein neues angebot erhalten"]
 
     /// Mails mit einem Anmelde-Link oder Einmal-Code und tägliche FRITZ!-Berichte. Der Link gilt nur kurz – nach einem Tag ist die Mail überflüssig
     /// und wird (wie Werbung) zum Löschen vorgeschlagen. Die neueste vom selben Tag bleibt.
@@ -66,6 +66,18 @@ enum Classifier {
         let lower = subject.lowercased()
         guard anmeldeWoerter.contains(where: { lower.contains($0) }) else { return false }
         return date < Date().addingTimeInterval(-24 * 3600)
+    }
+
+    /// Erledigte Meldungen: DHL-Zustellungen und Kisseo-Grußkarten sind nach einem Tag überflüssig, „unterwegs“ nach einer Woche.
+    /// Liegt etwas zur Abholung bereit oder ging etwas schief, bleibt die Mail.
+    static func istErledigteMeldung(_ subject: String, address: String, date: Date) -> Bool {
+        let lower = subject.lowercased(), alter = Date().timeIntervalSince(date), tag = 24.0 * 3600
+        let absender = groupKey(for: address)
+        if absender == "kisseo.de" { return alter > tag }
+        guard absender == "dhl.de",
+              !["nicht", "filiale", "packstation", "abhol", "nachbar", "ablageort", "retoure", "rücksendung", "zoll"].contains(where: { lower.contains($0) }) else { return false }
+        if lower.contains("zugestellt") || lower.contains("kommt heute") { return alter > tag }
+        return lower.contains("ist unterwegs") && alter > 7 * tag
     }
 
     /// Kurze englische Werbewörter zählen nur als ganzes Wort („Win Gift Cards“ ja, „Windows“ nein).
@@ -166,7 +178,7 @@ enum Classifier {
         let umfrage = umfrageWoerter.contains { subject.contains($0) }
         let werbungAmBetreff = !istAntwort(raw.subject) && keyword == nil && (umfrage || looksPromo(raw.subject, streng: true))
         let immer = immerWerbung.contains { subject.contains($0) }
-        let isAd = immer || istAbgelaufeneAnmeldung(raw.subject, date: raw.date) || !looksImportant && (!urls.isEmpty || precedenceBulk || werbungAmBetreff || looksFake(name) || werbeAbsender(address))
+        let isAd = immer || istAbgelaufeneAnmeldung(raw.subject, date: raw.date) || istErledigteMeldung(raw.subject, address: address, date: raw.date) || !looksImportant && (!urls.isEmpty || precedenceBulk || werbungAmBetreff || looksFake(name) || werbeAbsender(address))
         return MailItem(
             id: "\(raw.account)|\(raw.mailbox)|\(raw.mailID)",
             mailID: raw.mailID, account: raw.account, mailbox: raw.mailbox,

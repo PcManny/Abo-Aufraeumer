@@ -48,6 +48,7 @@ enum Anleitung {
             "Steht im Betreff z. B. „Bestellung“, „Rechnung“, „Versand“, „Lieferung“, „Konto“ oder „Support“, bleibt die Mail im Postfach und ist nicht angehakt.",
             "Werbewörter wie „Rabatt“, „Gutschein“, „gratis“ oder „%“ gehen vor: „10 % auf deine Bestellung“ ist Werbung.",
             "Mails mit einem Anmelde-Link oder Einmal-Code (z. B. „Dein sicherer Link zu Claude ist da“) und die täglichen FRITZ!Box-/FRITZ!Repeater-Berichte gelten nach einem Tag als überflüssig und werden mit der Werbung zum Löschen vorgeschlagen – der Link funktioniert dann ohnehin nicht mehr, und der neue Bericht ist schon da.",
+            "Auch erledigte DHL-Meldungen („zugestellt“, „kommt heute“) und Kisseo-Grußkarten werden nach einem Tag vorgeschlagen, „Sendung ist unterwegs“ nach einer Woche. Meldungen zu Abholung, Filiale, Packstation oder Problemen bleiben.",
             "Download-Meldungen von Cults und „Neues Design veröffentlicht“ sind immer Werbung; Verkäufe, Zahlungen und Nachrichten bleiben.",
             "Die App kann sich irren. Vor dem Ausführen kurz rechts nachsehen, was angehakt ist.",
         ]),
@@ -62,6 +63,7 @@ enum Anleitung {
             "Manche Absender brauchen ein paar Tage, bis wirklich keine Mails mehr kommen.",
             "Die App merkt sich jede Abmeldung. Kommt mehr als 3 Tage danach trotzdem Werbung, steht der Absender ganz oben mit rotem Schild „kommt trotz Abmeldung“. Seine Werbung ist dann schon zum Löschen vorgeschlagen – auch bei jedem weiteren Mal.",
             "Mit dem Schalter „künftig immer zum Löschen vorschlagen“ (rechts) lässt sich das für jeden Absender selbst ein- oder ausschalten.",
+            "Wurde ein solcher Absender noch nie abgemeldet und geht das ohne Webseite, schlägt die App gleich „Abmelden & löschen“ vor. Nur Löschen reicht nicht: Der Absender schickt sonst weiter.",
         ]),
         Abschnitt(titel: "Jeden Tag beim Hochfahren", symbol: "power", punkte: [
             "Oben links ist „Beim Hochfahren starten“ angehakt: Die App startet dann beim Anmelden am Mac von selbst.",

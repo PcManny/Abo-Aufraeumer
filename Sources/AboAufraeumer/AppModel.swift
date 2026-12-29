@@ -67,7 +67,7 @@ final class AppModel {
             }
             subscriptions[i].immerLoeschen = eintrag.immerLoeschen
             if eintrag.immerLoeschen, !subscriptions[i].ads.isEmpty {
-                subscriptions[i].action = .werbungLoeschen
+                subscriptions[i].action = subscriptions[i].vorschlag
                 subscriptions[i].selected = Set(subscriptions[i].ads.map(\.id))
             }
             gedaechtnis.absender[id] = eintrag
@@ -89,7 +89,7 @@ final class AppModel {
         gedaechtnis.absender[id] = eintrag
         gedaechtnis.speichern()
         if ein, !subscriptions[i].ads.isEmpty {
-            subscriptions[i].action = .werbungLoeschen
+            subscriptions[i].action = subscriptions[i].vorschlag
             subscriptions[i].selected = Set(subscriptions[i].ads.map(\.id))
         }
     }
